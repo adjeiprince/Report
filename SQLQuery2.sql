@@ -1,0 +1,9 @@
+﻿ALTER TABLE StudentSummary
+ADD StudentID INT;
+
+ALTER TABLE StudentSummary
+ADD CONSTRAINT FK_StudentSummary_StudentScores
+FOREIGN KEY (StudentID)
+REFERENCES StudentScores(StudentID)
+ON DELETE SET NULL
+ON UPDATE CASCADE;

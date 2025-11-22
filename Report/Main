@@ -1,0 +1,1975 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Data;
+using System.Drawing;
+using System.Drawing.Printing;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using System.Data.SqlClient;
+using System.Drawing.Drawing2D;
+using PdfSharp;
+using System.IO;
+
+
+namespace Report
+{
+    public partial class Main : Form
+    {
+
+        private PrintDocument printDocument = new PrintDocument();
+        private PrintPreviewDialog printPreviewDialog = new PrintPreviewDialog();
+
+        private string studentReport = string.Empty;
+        // Inside the 'Main' class declaration
+        // Add these variables to hold the list of students for printing
+        private List<string> studentsToPrint = new List<string>();
+        private int currentStudentIndex = 0;
+        private string currentPrintingClass = string.Empty;
+        public Main()
+        {
+            InitializeComponent();
+            // Link the PrintPage event
+            printDocument.PrintPage += new PrintPageEventHandler(printDocument1_PrintPage_1);
+            printPreviewDialog.Document = printDocument;
+            //printPreviewControl1.Document = document;
+
+        }
+        private List<string> GetStudentsByClass(string className)
+        {
+            List<string> studentNames = new List<string>();
+            string connectionString = @"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True";
+
+            using (SqlConnection connection = new SqlConnection(connectionString))
+            {
+                // Adjust the query to select student names for the specified class
+                string query = "SELECT DISTINCT StudentName FROM StudentScores WHERE Class = @ClassName";
+                SqlCommand command = new SqlCommand(query, connection);
+                command.Parameters.AddWithValue("@ClassName", className);
+
+                try
+                {
+                    connection.Open();
+                    using (SqlDataReader reader = command.ExecuteReader())
+                    {
+                        while (reader.Read())
+                        {
+                            studentNames.Add(reader["StudentName"].ToString());
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Error fetching students for class '{className}': {ex.Message}", "Database Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            return studentNames;
+        }
+        private string GetOrdinal(int number)
+        {
+            if (number <= 0) return number.ToString();
+
+            int rem = number % 100;
+            if (rem >= 11 && rem <= 13) return number + "th";
+
+            switch (number % 10)
+            {
+                case 1: return number + "st";
+                case 2: return number + "nd";
+                case 3: return number + "rd";
+                default: return number + "th";
+            }
+        }
+
+        private void btnZoomIn_Click(object sender, EventArgs e)
+        {
+            printPreviewControl1.Zoom += 0.1;
+        }
+
+        private void btnZoomOut_Click(object sender, EventArgs e)
+        {
+            if (printPreviewControl1.Zoom > 0.1)
+                printPreviewControl1.Zoom -= 0.1;
+        }
+        private void Main_Load(object sender, EventArgs e)
+        {
+            this.KeyPreview = true;
+
+            // Ensure StudentSummary table exists
+            EnsureStudentSummaryTableExists();
+
+            SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True");
+            con.Open();
+            SqlCommand cnn = new SqlCommand("select * from StudentScores", con);
+            SqlDataAdapter da = new SqlDataAdapter(cnn);
+            DataTable table = new DataTable();
+            da.Fill(table);
+            dataGridView1.DataSource = table;
+
+        }
+        
+        private void EnsureStudentSummaryTableExists()
+        {
+            try
+            {
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open();
+                    
+                    // Check if StudentSummary table exists
+                    string checkTableQuery = @"
+                        SELECT COUNT(*) 
+                        FROM INFORMATION_SCHEMA.TABLES 
+                        WHERE TABLE_NAME = 'StudentSummary'";
+                    
+                    using (SqlCommand cmd = new SqlCommand(checkTableQuery, con))
+                    {
+                        int tableExists = (int)cmd.ExecuteScalar();
+                        
+                        if (tableExists == 0)
+                        {
+                            // Create StudentSummary table
+                            string createTableQuery = @"
+                                CREATE TABLE StudentSummary (
+                                    SummaryID INT IDENTITY(1,1) PRIMARY KEY,
+                                    StudentName NVARCHAR(100) NOT NULL,
+                                    Class NVARCHAR(50) NOT NULL,
+                                    Total FLOAT NOT NULL,
+                                    Position NVARCHAR(10) NULL
+                                )";
+                            
+                            using (SqlCommand createCmd = new SqlCommand(createTableQuery, con))
+                            {
+                                createCmd.ExecuteNonQuery();
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error ensuring StudentSummary table exists: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        public class StudentReportService
+        {
+            private readonly string connectionString = @"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True";
+
+            public DataTable GetStudentScores(int studentId)
+            {
+                using (SqlConnection connection = new SqlConnection(connectionString))
+                {
+                    string query = "SELECT * FROM StudentScores WHERE StudentID = @StudentID";
+                    SqlCommand command = new SqlCommand(query, connection);
+                    command.Parameters.AddWithValue("@StudentID", studentId);
+
+                    SqlDataAdapter adapter = new SqlDataAdapter(command);
+                    DataTable studentScores = new DataTable();
+                    adapter.Fill(studentScores);
+
+                    return studentScores;
+                }
+            }
+        }
+
+        private void dataGridView1_CellClickOrContentClick(object sender, DataGridViewCellEventArgs e)
+        {
+
+            try
+            {
+                if (e.RowIndex >= 0 && e.RowIndex < dataGridView1.Rows.Count)
+                {
+                    DataGridViewRow selectedRow = dataGridView1.Rows[e.RowIndex];
+
+                    // Use column names instead of relying on index
+                    txtStudentID.Text = selectedRow.Cells["StudentID"].Value?.ToString() ?? "";
+                    txtName.Text = selectedRow.Cells["StudentName"].Value?.ToString() ?? "";
+                    ClassCombo.Text = selectedRow.Cells["Class"].Value?.ToString() ?? "";
+                    Subject.Text = selectedRow.Cells["Subject"].Value?.ToString() ?? "";
+                    txtClassScore.Text = selectedRow.Cells["ClassScore"].Value?.ToString() ?? "";
+                    txtExam.Text = selectedRow.Cells["ExamScore"].Value?.ToString() ?? "";
+                    txtTotal.Text = selectedRow.Cells["TotalScore"].Value?.ToString() ?? "";
+                    txtPosition.Text = selectedRow.Cells["Position"].Value?.ToString() ?? "";
+                    Grade.Text = selectedRow.Cells["Grades"].Value?.ToString() ?? "";
+                    Remarks.Text = selectedRow.Cells["Remarks"].Value?.ToString() ?? "";
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("An error occurred: " + ex.Message,
+                                "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+        }
+        private void dataGridView1_CellContentClick(object sender, DataGridViewCellEventArgs e)
+        {
+            dataGridView1_CellClickOrContentClick(sender, e);
+        }
+
+        private void dataGridView1_CellClick(object sender, DataGridViewCellEventArgs e)
+        {
+            dataGridView1_CellClickOrContentClick(sender, e);
+        }
+        private void LoadStudentResults(int studentId)
+        {
+            // Connection string to your database
+            string connectionString = @"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True";
+
+            // SQL query to fetch required columns for the selected student
+            string query = @"
+        SELECT 
+            Subject, 
+            ClassScore, 
+            ExamScore, 
+            TotalScore, 
+            Position, 
+            Grades, 
+            Remarks 
+        FROM StudentScores
+        WHERE StudentID = @StudentID";
+
+            // Use a DataTable to store and bind the data
+            DataTable resultsTable = new DataTable();
+
+            using (SqlConnection connection = new SqlConnection(connectionString))
+            {
+                SqlCommand command = new SqlCommand(query, connection);
+                command.Parameters.AddWithValue("@StudentID", studentId);
+
+                SqlDataAdapter adapter = new SqlDataAdapter(command);
+                adapter.Fill(resultsTable);
+            }
+
+            // Bind the DataTable to the DataGridView
+            dataGridView1.DataSource = resultsTable;
+        }
+
+        private void btnSave_Click(object sender, EventArgs e)
+        {
+
+            //Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True
+            // DEPLOYMENT CONNECTION STRING - @"Data Source = (LocalDB)\MSSQLLocalDB;AttachDbFilename=|DataDirectory|\qqq.mdf;Integrated Security = True
+
+        }
+
+        private void btnUpdate_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnDeleteExams_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnReset_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnViewExams_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void txtSearch_TextChanged(object sender, EventArgs e)
+        {
+            // Check if the search box is not empty
+            string searchValue = txtSearch.Text.Trim();
+
+            // Define the connection string
+            string connectionString = @"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True";
+
+            // Define the search query (example: searches by FirstName, LastName, or StudentID)
+            string searchQuery = "SELECT StudentName,Class,Subject, ClassScore, ExamScore, TotalScore, Position,Grades,Remarks,StudentID  " +
+                                 "FROM StudentScores " +
+                                 "WHERE StudentName LIKE @SearchValue OR Class LIKE @SearchValue OR Subject LIKE @SearchValue OR ClassScore LIKE @SearchValue OR ExamScore LIKE @SearchValue OR TotalScore LIKE @SearchValue OR Position LIKE @SearchValue OR Grades LIKE @SearchValue OR Remarks LIKE @SearchValue OR StudentID LIKE @SearchValue";
+
+            using (SqlConnection con = new SqlConnection(connectionString))
+            {
+                try
+                {
+                    // Open the connection
+                    con.Open();
+
+                    // Create and configure the command
+                    using (SqlCommand cmd = new SqlCommand(searchQuery, con))
+                    {
+                        cmd.Parameters.AddWithValue("@SearchValue", "%" + searchValue + "%");
+
+                        // Execute the query and fill the results in a DataTable
+                        SqlDataAdapter da = new SqlDataAdapter(cmd);
+                        DataTable dt = new DataTable();
+                        da.Fill(dt);
+
+                        // Display the results in the DataGridView
+                        dataGridView1.DataSource = dt;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Handle any errors that occur
+                    MessageBox.Show($"An error occurred while searching: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+        }
+
+        private void txtClassScore_TextChanged(object sender, EventArgs e)
+        {
+            CalculateTotalAndGrade();
+        }
+
+        private void txtExam_TextChanged(object sender, EventArgs e)
+        {
+            CalculateTotalAndGrade();
+        }
+        private void CalculateTotalAndGrade()
+        {
+            // Check if ClassScore and ExamScore are valid numbers
+            if (double.TryParse(txtClassScore.Text, out double classScore) &&
+                double.TryParse(txtExam.Text, out double examScore))
+            {
+                // Calculate TotalScore
+                double totalScore = classScore + examScore;
+                txtTotal.Text = totalScore.ToString();
+
+                // Determine Grade
+                string grade = CalculateGrade(totalScore);
+                Grade.SelectedItem = grade; // Set ComboBox value
+
+                // Determine Remarks based on Grade
+                string remarks = GetRemarks(grade);
+                Remarks.SelectedItem = remarks; // Set ComboBox value
+            }
+            else
+            {
+                txtTotal.Text = "";
+                Grade.SelectedItem = null;
+                Remarks.SelectedItem = null;
+            }
+        }
+        private string CalculateGrade(double totalScore)
+        {
+            if (totalScore >= 90) return "A";
+            else if (totalScore >= 80) return "B+";
+            else if (totalScore >= 70) return "B";
+            else if (totalScore >= 60) return "C";
+            else if (totalScore >= 50) return "D";
+            else return "F";
+        }
+        private string GetRemarks(string grade)
+        {
+            switch (grade)
+            {
+                case "A": return "Excellent";
+                case "B+": return "Very Good";
+                case "B": return "Good";
+                case "C": return "Satisfactory";
+                case "D": return "Needs Improvement";
+                default: return "Fail";
+            }
+        }
+        public class Student
+        {
+            public int StudentID { get; set; }
+            public string StudentName { get; set; }
+            public string Class { get; set; }
+            public string Subject { get; set; }
+            public int ClassScore { get; set; }
+            public int ExamScore { get; set; }
+            public double TotalScore { get; set; }
+            public int Position { get; set; } // Ensure this property exists
+        }
+
+        //Print button
+        private void btnPrint_Click_1(object sender, EventArgs e)
+        {
+            /* string studentName = txtName.Text.Trim(); // You may want to rename this textbox later
+
+             if (!string.IsNullOrWhiteSpace(studentName))
+             {
+                 PrintStudentReport(studentName);
+             }
+             else
+             {
+                 MessageBox.Show("Please enter a valid Name.");
+             }*/
+
+        }
+        private void PrintStudentReport(string studentName, string className)
+        {
+            Bitmap bitmap = new Bitmap(dataGridView1.Width, dataGridView1.Height);
+            dataGridView1.DrawToBitmap(bitmap, new Rectangle(0, 0, dataGridView1.Width, dataGridView1.Height));
+
+            string Class = string.Empty;
+            string Position = string.Empty;
+            int studentId = 0;
+
+            // First try to get position from StudentSummary table (updated positions)
+            using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+            {
+                string positionQuery = "SELECT Position FROM StudentSummary WHERE StudentName = @StudentName AND Class = @Class";
+                SqlCommand positionCommand = new SqlCommand(positionQuery, connection);
+                positionCommand.Parameters.AddWithValue("@StudentName", studentName);
+                positionCommand.Parameters.AddWithValue("@Class", className ?? "");
+                connection.Open();
+                
+                object positionResult = positionCommand.ExecuteScalar();
+                if (positionResult != null)
+                {
+                    Position = positionResult.ToString();
+                }
+                else
+                {
+                    // Fallback to StudentScores table if not found in StudentSummary
+                    string fallbackQuery = "SELECT TOP 1 StudentID, Class, Position FROM StudentScores WHERE StudentName = @StudentName ORDER BY StudentID DESC";
+                    SqlCommand fallbackCommand = new SqlCommand(fallbackQuery, connection);
+                    fallbackCommand.Parameters.AddWithValue("@StudentName", studentName);
+                    SqlDataReader reader = fallbackCommand.ExecuteReader();
+                    if (reader.Read())
+                    {
+                        studentId = Convert.ToInt32(reader["StudentID"]);
+                        Class = reader["Class"].ToString();
+                        Position = reader["Position"].ToString();
+                    }
+                    else
+                    {
+                        MessageBox.Show("Student name not found.");
+                        return;
+                    }
+                }
+            }
+
+            // Fetch updated student scores
+            DataTable studentScores = new DataTable();
+            using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+            {
+                string query = "SELECT Subject,ClassScore, ExamScore, TotalScore, Position, Grades, Remarks, Class FROM StudentScores WHERE StudentName = @StudentName";
+                SqlCommand command = new SqlCommand(query, connection);
+                command.Parameters.AddWithValue("@StudentName", studentName);
+                SqlDataAdapter adapter = new SqlDataAdapter(command);
+                adapter.Fill(studentScores);
+            }
+
+            // Print document
+            PrintDocument printDocument = new PrintDocument();
+            printDocument.PrintPage += (sender, e) =>
+            {
+                Graphics graphics = e.Graphics;
+
+                string imagePath = Path.Combine(Application.StartupPath, "crest-lib.png");
+
+                try
+                {
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+                    Image logo = Image.FromFile(imagePath);
+                    int logoWidth = 100, logoHeight = 100;
+                    int logoX = (e.PageBounds.Width - logoWidth) / 2;
+                    int logoY = 50;
+                    graphics.DrawImage(logo, new Rectangle(logoX, logoY, logoWidth, logoHeight));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Error loading logo: " + ex.Message);
+                }
+
+                //font for the title header (LIBERTY........)
+                Font titleFont = new Font("Times New Roman", 17, FontStyle.Bold);
+                //font for the labels after the title, Address, location, telephone, email, and the table header texts.
+                Font headerFont = new Font("Times New Roman", 11, FontStyle.Regular);
+                //font for subheader Student's report........
+                Font subHeaderFont = new Font("Times New Roman", 11, FontStyle.Bold);
+                //font for the text below the table Attendance....................
+                Font contentFont = new Font("Times New Roman", 11, FontStyle.Regular);
+                Brush blackBrush = Brushes.Black;
+                Brush greenBrush = new SolidBrush(Color.Black);
+
+                // Title Header
+                string title = "LIBERTY EDUCATIONAL COMPLEX ";
+
+                SizeF titleSize = graphics.MeasureString(title, titleFont);
+                graphics.DrawString(title, titleFont, blackBrush, (e.PageBounds.Width - titleSize.Width) / 2, 20);
+                try
+                {
+                    float lineHeight = titleFont.GetHeight(graphics); // Get the height of one line
+                    float zPos = 20 + titleSize.Height + (2 * lineHeight); // Adjust yPos for two lines
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Error: {ex.Message}");
+                }
+                // Address and Contact Information
+                string address = "\n" +
+                 "Address: BOX 397 TECHIMAN \n" +
+                 "\n";
+                string location = "          \n " +
+                "                             \n" +
+                "Location: NEW OYINASE";
+
+                string telephone = "\n" +
+                "Telephone: 0247652796,\n " +
+                " 0546552529";
+                string email = " \n " +
+                "\n " +
+                "\n " +
+                "Email: Liberty24@gmail.com";
+                string noonroll = " \n " +
+                "No. On Roll:";
+                string term = "\n " +
+                "Term;";
+                string nextterm = "\n " +
+                "Next Term Begins; ";
+                string promoted = "\n " +
+                "Promoted to;";
+                graphics.DrawString(address, headerFont, blackBrush, 20, 60);
+                graphics.DrawString(location, headerFont, blackBrush, 20, 80);
+                graphics.DrawString(telephone, headerFont, blackBrush, e.PageBounds.Width - 260, 60);
+                graphics.DrawString(email, headerFont, blackBrush, e.PageBounds.Width - 280, 69);
+                graphics.DrawString(term, headerFont, blackBrush, e.PageBounds.Width - 252, 260);
+                graphics.DrawString(nextterm, headerFont, blackBrush, e.PageBounds.Width - 252, 300);
+                graphics.DrawString(promoted, headerFont, blackBrush, e.PageBounds.Width - 252, 340);
+                graphics.DrawString(noonroll, headerFont, blackBrush, 20, 340);
+
+                string reportHeader = "\n\nStudent's Terminal Report";
+                SizeF reportHeaderSize = graphics.MeasureString(reportHeader, subHeaderFont);
+                graphics.DrawString(reportHeader, subHeaderFont, greenBrush, (e.PageBounds.Width - reportHeaderSize.Width) / 2, 165);
+
+                graphics.DrawString($"\nStudent ID: {studentId}", headerFont, blackBrush, 20, 220);
+                graphics.DrawString($"\nName: {studentName}", headerFont, blackBrush, 20, 260);
+                graphics.DrawString($"\nClass: {Class}", headerFont, blackBrush, 20, 300);
+                graphics.DrawString($"Position In Class: {Position}", headerFont, blackBrush, e.PageBounds.Width - 252, 220);
+
+                string[] displayHeaders = { "Subject", "ClassScore(50%)", "ExamScore(50%)", "TotalScore(100%)", "Position", "Grades", "Remarks" };
+                string[] dataKeys = { "Subject", "ClassScore", "ExamScore", "TotalScore", "Position", "Grades", "Remarks" };
+                float yPos = 400;
+                float xPos = 40;
+                float[] columnWidths = { 129, 118, 118, 120, 80, 70, 100 };
+
+                for (int i = 0; i < displayHeaders.Length; i++)
+                {
+                    graphics.FillRectangle(Brushes.LightGray, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawString(displayHeaders[i], headerFont, blackBrush, xPos + 5, yPos + 5);
+                    xPos += columnWidths[i];
+                }
+
+                yPos += 30;
+                int totalScoreSum = 0;
+
+                foreach (DataRow row in studentScores.Rows)
+                {
+                    if (row[0].ToString().Trim().ToUpper() == "TOTAL")
+                        continue;
+
+                    xPos = 40;
+                    for (int i = 0; i < displayHeaders.Length; i++)
+                    {
+                        string cellValue = row[i].ToString();
+                        if (i == 3 && int.TryParse(cellValue, out int score))
+                        {
+                            totalScoreSum += score;
+                        }
+
+                        graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                        graphics.DrawString(cellValue, contentFont, blackBrush, xPos + 5, yPos + 5);
+                        xPos += columnWidths[i];
+                    }
+                    yPos += 30;
+                }
+
+                // Draw TOTAL row
+                xPos = 40;
+                for (int i = 0; i < dataKeys.Length; i++)
+                {
+                    string cellValue = "";
+
+                    if (dataKeys[i] == "Subject")
+                        cellValue = "TOTAL";
+                    else if (dataKeys[i] == "TotalScore")
+                        cellValue = totalScoreSum.ToString();
+
+                    graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawString(cellValue, contentFont, blackBrush, xPos + 5, yPos + 5);
+                    xPos += columnWidths[i];
+                }
+
+                yPos += 30;
+
+                // Additional Information
+                string additionalInfo = "                                                                  \n" +
+                                         "                                                                  \n" +
+                                         "                                                                  \n" +
+                                        "Attendance: __________________________ Out of___________________________82_______________________________  \n" +
+
+                                        "                                                                  \n" +
+                                        "Conduct: _______________________________________                Attitude: _______________________________________\n" +
+                                        "\n" +
+                                        "Headmaster's Remarks: _______________________________________________                                                                  \n" +
+                                        "\n" +
+
+                                        "                                                                  \n" +
+                                        "                                                  " + "                                                                                          Signature: ________________________";
+
+
+                graphics.DrawString(additionalInfo, contentFont, blackBrush, 20, yPos + 50);
+            };
+
+            PrintPreviewDialog previewDialog = new PrintPreviewDialog { Document = printDocument };
+            previewDialog.ShowDialog();
+        }
+
+        private void printDocument1_PrintPage_1()
+        {
+            /*ORIGINAL CODE FOR THE PRINT PREVIEW
+             
+             * Bitmap bitmap = new Bitmap(dataGridView1.Width, dataGridView1.Height);
+            dataGridView1.DrawToBitmap(bitmap, new Rectangle(0, 0, dataGridView1.Width, dataGridView1.Height));
+            e.Graphics.DrawImage(bitmap, 50, 50);
+
+            string Class = string.Empty;
+            string Position = string.Empty;
+            int studentId = 0;
+
+            // Step 1: Get the student ID and class
+            using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+            {
+                //Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True
+                string query = "SELECT TOP 1 StudentID, Class, Position FROM StudentScores WHERE StudentName = @StudentName ORDER BY StudentID DESC";
+                SqlCommand command = new SqlCommand(query, connection);
+                command.Parameters.AddWithValue("@StudentName", studentName);
+                connection.Open();
+                SqlDataReader reader = command.ExecuteReader();
+                if (reader.Read())
+                {
+                    studentId = Convert.ToInt32(reader["StudentID"]);
+                    Class = reader["Class"].ToString();
+                    Position = reader["Position"].ToString();
+                }
+                else
+                {
+                    MessageBox.Show("Student name not found.");
+                    return;
+                }
+            }
+
+            // Fetch updated student scores
+            DataTable studentScores = new DataTable();
+            using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+            {
+                string query = "SELECT Subject,ClassScore, ExamScore, TotalScore, Position, Grades, Remarks, Class FROM StudentScores WHERE StudentName = @StudentName";
+                SqlCommand command = new SqlCommand(query, connection);
+                command.Parameters.AddWithValue("@StudentName", studentName);
+                SqlDataAdapter adapter = new SqlDataAdapter(command);
+                adapter.Fill(studentScores);
+            }
+
+            // Print document
+            PrintDocument printDocument = new PrintDocument();
+            printDocument.PrintPage += (sender, e) =>
+            {
+                
+
+                Graphics graphics = e.Graphics;
+                
+                string imagePath = Path.Combine(Application.StartupPath, "crest-lib.png");
+
+                try
+                {
+                    graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    
+                    Image logo = Image.FromFile(imagePath);
+                    int logoWidth = 100, logoHeight = 100;
+                    int logoX = (e.PageBounds.Width - logoWidth) / 2;
+                    int logoY = 50;
+                    graphics.DrawImage(logo, new Rectangle(logoX, logoY, logoWidth, logoHeight));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Error loading logo: " + ex.Message);
+                }
+
+                //font for the title header (LIBERTY........)
+                Font titleFont = new Font("Times New Roman", 17, FontStyle.Bold);
+                //font for the labels after the title, Address, location, telephone, email, and the table header texts.
+                Font headerFont = new Font("Times New Roman", 11, FontStyle.Regular);
+                //font for subheader Student's report........
+                Font subHeaderFont = new Font("Times New Roman", 11, FontStyle.Bold);
+                //font for the text below the table Attendance....................
+                Font contentFont = new Font("Times New Roman", 11, FontStyle.Regular);
+                Brush blackBrush = Brushes.Black;
+                Brush greenBrush = new SolidBrush(Color.Black);
+
+                // Title Header
+                string title = "LIBERTY EDUCATIONAL COMPLEX ";
+
+                SizeF titleSize = graphics.MeasureString(title, titleFont);
+                graphics.DrawString(title, titleFont, blackBrush, (e.PageBounds.Width - titleSize.Width) / 2, 20);
+                try
+                {
+                    float lineHeight = titleFont.GetHeight(graphics); // Get the height of one line
+                    float zPos = 20 + titleSize.Height + (2 * lineHeight); // Adjust yPos for two lines
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Error: {ex.Message}");
+                }
+                // Address and Contact Information
+                string address = "\n" +
+                 "Address: BOX 397 TECHIMAN \n" +
+                 "\n";
+                string location = "          \n " +
+                "                             \n" +
+                "Location: NEW OYINASE";
+
+                string telephone = "\n" +
+                "Telephone: 0247652796,\n " +
+                " 0546552529";
+                string email = " \n " +
+                "\n " +
+                "\n " +
+                "Email: Liberty24@gmail.com";
+                string noonroll = " \n " +
+                "No. On Roll:";
+                string term = "\n " +
+                "Term;";
+                string nextterm = "\n " +
+                "Next Term Begins; ";
+                string promoted = "\n " +
+                "Promoted to;";
+                graphics.DrawString(address, headerFont, blackBrush, 20, 60);
+                graphics.DrawString(location, headerFont, blackBrush, 20, 80);
+                graphics.DrawString(telephone, headerFont, blackBrush, e.PageBounds.Width - 260, 60);
+                graphics.DrawString(email, headerFont, blackBrush, e.PageBounds.Width - 280, 69);
+                graphics.DrawString(term, headerFont, blackBrush, e.PageBounds.Width - 252, 260);
+                graphics.DrawString(nextterm, headerFont, blackBrush, e.PageBounds.Width - 252, 300);
+                graphics.DrawString(promoted, headerFont, blackBrush, e.PageBounds.Width - 252, 340);
+                graphics.DrawString(noonroll, headerFont, blackBrush, 20, 340);
+
+                string reportHeader = "\n\nStudent’s Terminal Report";
+                SizeF reportHeaderSize = graphics.MeasureString(reportHeader, subHeaderFont);
+                graphics.DrawString(reportHeader, subHeaderFont, greenBrush, (e.PageBounds.Width - reportHeaderSize.Width) / 2, 165);
+
+                graphics.DrawString($"\nStudent ID: {studentId}", headerFont, blackBrush, 20, 220);
+                graphics.DrawString($"\nName: {studentName}", headerFont, blackBrush, 20, 260);
+                graphics.DrawString($"\nClass: {Class}", headerFont, blackBrush, 20, 300);
+                graphics.DrawString($"Position In Class: {Position}", headerFont, blackBrush, e.PageBounds.Width - 252, 220);
+                // graphics.DrawString($"\nPosition In Class: {Position}", headerFont, blackBrush, e.PageBounds.Width - 252, 220);
+
+                string[] displayHeaders = { "Subject", "ClassScore(50%)", "ExamScore(50%)", "TotalScore(100%)", "Position", "Grades", "Remarks" };
+                string[] dataKeys = { "Subject", "ClassScore", "ExamScore", "TotalScore", "Position", "Grades", "Remarks" };
+                float yPos = 400;
+                float xPos = 40;
+                float[] columnWidths = { 129, 118, 118, 120, 80, 70, 100 };
+
+                for (int i = 0; i < displayHeaders.Length; i++)
+                {
+                    graphics.FillRectangle(Brushes.LightGray, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawString(displayHeaders[i], headerFont, blackBrush, xPos + 5, yPos + 5);
+                    xPos += columnWidths[i];
+                }
+
+                yPos += 30;
+                int totalScoreSum = 0;
+
+                foreach (DataRow row in studentScores.Rows)
+                {
+                    if (row[0].ToString().Trim().ToUpper() == "TOTAL")
+                        continue;
+
+                    xPos = 40;
+                    for (int i = 0; i < displayHeaders.Length; i++)
+                    {
+                        string cellValue = row[i].ToString();
+                        if (i == 3 && int.TryParse(cellValue, out int score))
+                        {
+                            totalScoreSum += score;
+                        }
+
+                        graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                        graphics.DrawString(cellValue, contentFont, blackBrush, xPos + 5, yPos + 5);
+                        xPos += columnWidths[i];
+                    }
+                    yPos += 30;
+                }
+
+                // Draw TOTAL row
+                xPos = 40;
+                for (int i = 0; i < dataKeys.Length; i++)
+                {
+                    string cellValue = "";
+
+                    if (dataKeys[i] == "Subject")
+                        cellValue = "TOTAL";
+                    else if (dataKeys[i] == "TotalScore")
+                        cellValue = totalScoreSum.ToString();
+
+                    graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawString(cellValue, contentFont, blackBrush, xPos + 5, yPos + 5);
+                    xPos += columnWidths[i];
+                }
+
+                yPos += 30;
+
+                // Additional Information
+                string additionalInfo = "                                                                  \n" +
+                                         "                                                                  \n" +
+                                         "                                                                  \n" +
+                                        "Attendance: __________________________ Out of___________________________82_______________________________  \n" +
+
+                                        "                                                                  \n" +
+                                        "Conduct: _______________________________________                Attitude: _______________________________________\n" +
+                                        "\n" +
+                                        "Headmaster’s Remarks: _______________________________________________                                                                  \n" +
+                                        "\n" +
+
+                                        "                                                                  \n" +
+                                        "                                                  " + "                                                                                          Signature: ________________________";
+
+
+                graphics.DrawString(additionalInfo, contentFont, blackBrush, 20, yPos + 50);
+            };
+
+            PrintPreviewDialog previewDialog = new PrintPreviewDialog { Document = printDocument };
+            previewDialog.ShowDialog();  */
+
+        }
+
+        private void printDocument1_PrintPage_1(object sender, System.Drawing.Printing.PrintPageEventArgs e)
+        {
+            Bitmap bitmap = new Bitmap(this.dataGridView1.Width, this.dataGridView1.Height);
+            dataGridView1.DrawToBitmap(bitmap, new Rectangle(0, 0, this.dataGridView1.Width, this.dataGridView1.Height));
+            e.Graphics.DrawImage(bitmap, 50, 50); // Adjust margins as needed
+
+        }
+
+        private void printPreviewDialog1_Load(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnRankSelection_Click(object sender, EventArgs e)
+        {
+            var selectedRows = dataGridView1.SelectedRows
+                                .Cast<DataGridViewRow>()
+                                .Where(r => r.Cells["TotalScore"].Value != null)
+                                .ToList();
+
+            if (selectedRows.Count == 0)
+            {
+                MessageBox.Show("Please select one or more rows to rank.");
+                return;
+            }
+
+            var sorted = selectedRows
+                            .OrderByDescending(r => Convert.ToInt32(r.Cells["TotalScore"].Value))
+                            .ToList();
+
+            int position = 1;
+            int rank = 1;
+            int prevScore = -1;
+
+            foreach (var row in sorted)
+            {
+                int score = Convert.ToInt32(row.Cells["TotalScore"].Value);
+
+                if (score != prevScore)
+                    rank = position;
+
+                row.Cells["Position"].Value = GetOrdinal(rank);
+
+                prevScore = score;
+                position++;
+            }
+
+            MessageBox.Show("Ranking complete.");
+
+        }
+
+        /*private void Remarks_SelectedIndexChanged(object sender, EventArgs e)
+        {
+
+        }*/
+
+       /* private void label19_Click(object sender, EventArgs e)
+        {
+
+        }*/
+
+        private void Main_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                btnUpdate.PerformClick(); // triggers the Update button
+            }
+        }
+
+        private void btnSave_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                using (SqlConnection conn = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+
+                {
+                    string insertQuery = @"INSERT INTO StudentScores 
+                                (StudentName, Class, Subject, ClassScore, ExamScore, TotalScore, Position, Grades, Remarks)
+                               VALUES 
+                                (@StudentName, @Class, @Subject, @ClassScore, @ExamScore, @TotalScore, @Position, @Grades, @Remarks);
+                               SELECT SCOPE_IDENTITY();";
+
+                    using (SqlCommand cmd = new SqlCommand(insertQuery, conn))
+                    {
+                        cmd.Parameters.AddWithValue("@StudentName", txtName.Text);
+                        cmd.Parameters.AddWithValue("@Class", ClassCombo.Text);
+                        cmd.Parameters.AddWithValue("@Subject", Subject.Text);
+                        cmd.Parameters.AddWithValue("@ClassScore", float.Parse(txtClassScore.Text));
+                        cmd.Parameters.AddWithValue("@ExamScore", float.Parse(txtExam.Text));
+                        cmd.Parameters.AddWithValue("@TotalScore", float.Parse(txtTotal.Text));
+                        cmd.Parameters.AddWithValue("@Position", txtPosition.Text);
+                        cmd.Parameters.AddWithValue("@Grades", Grade.Text);
+                        cmd.Parameters.AddWithValue("@Remarks", Remarks.Text);
+                        conn.Open();
+                        object newId = cmd.ExecuteScalar();
+                        txtStudentID.Text = newId.ToString(); // Automatically show the generated ID
+                        MessageBox.Show("Student data saved successfully!");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error: " + ex.Message);
+            }
+        }
+
+        private void btnUpdate_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(txtStudentID.Text))
+                {
+                    MessageBox.Show("Please select a record to update.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                int studentId;
+                if (!int.TryParse(txtStudentID.Text, out studentId))
+                {
+                    MessageBox.Show("Invalid Student ID.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open();
+
+                    string updateQuery = @"UPDATE StudentScores 
+                                   SET StudentName = @StudentName, 
+                                       Class = @Class, 
+                                       Subject = @Subject, 
+                                       ClassScore = @ClassScore, 
+                                       ExamScore = @ExamScore, 
+                                       TotalScore = @TotalScore, 
+                                       Position = @Position, 
+                                       Grades = @Grades, 
+                                       Remarks = @Remarks
+                                   WHERE StudentID = @StudentID";
+
+                    using (SqlCommand cmd = new SqlCommand(updateQuery, con))
+                    {
+                        cmd.Parameters.AddWithValue("@StudentID", studentId);
+                        cmd.Parameters.AddWithValue("@StudentName", txtName.Text.Trim());
+                        cmd.Parameters.AddWithValue("@Class", ClassCombo.Text.Trim());
+                        cmd.Parameters.AddWithValue("@Subject", Subject.Text.Trim());
+                        cmd.Parameters.AddWithValue("@ClassScore", float.Parse(txtClassScore.Text));
+                        cmd.Parameters.AddWithValue("@ExamScore", float.Parse(txtExam.Text));
+                        cmd.Parameters.AddWithValue("@TotalScore", float.Parse(txtTotal.Text));
+                        cmd.Parameters.AddWithValue("@Position", txtPosition.Text.Trim());
+                        cmd.Parameters.AddWithValue("@Grades", Grade.Text.Trim());
+                        cmd.Parameters.AddWithValue("@Remarks", Remarks.Text.Trim());
+
+                        int rowsAffected = cmd.ExecuteNonQuery();
+                        if (rowsAffected > 0)
+                        {
+                            MessageBox.Show("Updated Successfully.", "Update", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        else
+                        {
+                            MessageBox.Show("No record was updated. Make sure the Student ID exists.", "Update", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    }
+                }
+            }
+            catch (SqlException ex)
+            {
+                MessageBox.Show($"Database error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"An error occurred: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnViewExams_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                // Establish the database connection
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open(); // Open the connection
+
+                    // Create the SQL command
+                    using (SqlCommand cnn = new SqlCommand("SELECT * FROM StudentScores", con))
+                    {
+                        // Use SqlDataAdapter to fetch data
+                        SqlDataAdapter da = new SqlDataAdapter(cnn);
+                        DataTable table = new DataTable();
+                        da.Fill(table);
+
+                        // Bind data to the DataGridView
+                        dataGridView1.DataSource = table;
+                    }
+                }
+            }
+            catch (SqlException ex)
+            {
+                // Handle SQL-related exceptions
+                MessageBox.Show($"A database error occurred: {ex.Message}", "Database Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                // Handle other general exceptions
+                MessageBox.Show($"An error occurred: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnReset_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                // Clear all textboxes
+                txtStudentID.Clear();
+                txtName.Clear();
+                ClassCombo.SelectedIndex = -1; // Resets to no selection
+                Subject.SelectedIndex = -1; // Resets to no selection
+                txtClassScore.Clear();
+                txtExam.Clear();
+                txtTotal.Clear();
+                txtPosition.Clear();
+                Grade.SelectedIndex = -1; // Resets to no selection
+                Remarks.SelectedIndex = -1;
+                // Optionally, reset focus to the first field
+                txtStudentID.Focus();
+
+                // Notify user (optional)
+                MessageBox.Show("Form has been reset.", "Reset", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                // Handle any unexpected errors
+                MessageBox.Show($"An error occurred while resetting: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnDeleteExams_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                // Establish the connection to the database
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open();
+
+                    // Create and configure the SQL command
+                    using (SqlCommand cnn = new SqlCommand("DELETE FROM StudentScores WHERE StudentID = @StudentID", con))
+                    {
+                        // Add parameter to prevent SQL injection
+                        cnn.Parameters.AddWithValue("@StudentID", txtStudentID.Text);
+
+                        // Execute the command
+                        int rowsAffected = cnn.ExecuteNonQuery();
+
+                        // Notify the user of the result
+                        if (rowsAffected > 0)
+                        {
+                            MessageBox.Show("Deleted Successfully", "Delete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        else
+                        {
+                            MessageBox.Show("No record found with the specified Student Name.", "Delete", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    }
+                }
+            }
+            catch (SqlException sqlEx)
+            {
+                // Handle database-specific errors
+                MessageBox.Show($"A database error occurred: {sqlEx.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            catch (Exception ex)
+            {
+                // Handle general errors
+                MessageBox.Show($"An unexpected error occurred: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnPrint_Click(object sender, EventArgs e)
+        {
+            if (!string.IsNullOrWhiteSpace(txtName.Text))
+            {
+                // Get the student's class and refresh positions before printing
+                string className = GetStudentClass(txtName.Text);
+                if (!string.IsNullOrWhiteSpace(className))
+                {
+                    RefreshPositionsForClass(className);
+                    PrintStudentReport1(txtName.Text, className);
+                }
+                else
+                {
+                    MessageBox.Show("Student not found or no class assigned.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+            else
+            {
+                MessageBox.Show("Please enter a student name to print their report card.", "Validation Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private void btnRankSelection_Click_1(object sender, EventArgs e)
+        {
+            try
+            {
+                // Define valid classes and subjects
+                var validClasses = new List<string> { "Creche", "K.G 1", "K.G 2", "Basic 1", "Basic 2", "Basic 3", "Basic 4", "Basic 5", "Basic 6" };
+                var validSubjects = new List<string> { "English", "Mathematics", "Integrated Science", "R.M.E", "Computing",
+            "OWOP", "History", "Creative Arts", "Asante Twi", "Numeracy", "Literacy", "Writing", "Language Literacy" };
+
+                // Get selected rows
+                var selectedRows = dataGridView1.SelectedRows
+                    .Cast<DataGridViewRow>()
+                    .Where(r => r.Cells["TotalScore"].Value != null)
+                    .ToList();
+
+                if (selectedRows.Count == 0)
+                {
+                    MessageBox.Show("Please select one or more rows to rank.");
+                    return;
+                }
+
+                // Check for single class and subject
+                var distinctClasses = selectedRows.Select(r => r.Cells["Class"].Value?.ToString()).Distinct().ToList();
+                var distinctSubjects = selectedRows.Select(r => r.Cells["Subject"].Value?.ToString()).Distinct().ToList();
+
+                if (distinctClasses.Count > 1)
+                {
+                    MessageBox.Show("Please select rows from only one class for ranking.");
+                    return;
+                }
+
+                if (distinctSubjects.Count > 1)
+                {
+                    MessageBox.Show("Please select rows from only one subject for ranking.");
+                    return;
+                }
+
+                // Validate class and subject
+                if (!validClasses.Contains(distinctClasses.FirstOrDefault()))
+                {
+                    MessageBox.Show("Invalid or missing class selected.");
+                    return;
+                }
+
+                if (!validSubjects.Contains(distinctSubjects.FirstOrDefault()))
+                {
+                    MessageBox.Show("Invalid or missing subject selected.");
+                    return;
+                }
+
+                // Rank the selected rows
+                var sorted = selectedRows
+                    .OrderByDescending(r => Convert.ToDouble(r.Cells["TotalScore"].Value)) // Changed to double to match schema
+                    .ToList();
+
+                int position = 1;
+                int rank = 1;
+                double prevScore = -1;
+
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open();
+
+                    foreach (var row in sorted)
+                    {
+                        double score = Convert.ToDouble(row.Cells["TotalScore"].Value);
+
+                        if (score != prevScore)
+                            rank = position;
+
+                        // Update DataGridView
+                        row.Cells["Position"].Value = GetOrdinal(rank);
+
+                        // Update database
+                        int studentId = Convert.ToInt32(row.Cells["StudentID"].Value);
+                        string updateQuery = @"UPDATE StudentScores 
+                                      SET Position = @Position 
+                                      WHERE StudentID = @StudentID 
+                                      AND Class = @Class 
+                                      AND Subject = @Subject";
+
+                        using (SqlCommand cmd = new SqlCommand(updateQuery, con))
+                        {
+                            cmd.Parameters.AddWithValue("@Position", GetOrdinal(rank));
+                            cmd.Parameters.AddWithValue("@StudentID", studentId);
+                            cmd.Parameters.AddWithValue("@Class", distinctClasses.First());
+                            cmd.Parameters.AddWithValue("@Subject", distinctSubjects.First());
+                            cmd.ExecuteNonQuery();
+                        }
+
+                        prevScore = score;
+                        position++;
+                    }
+                }
+
+                // Refresh DataGridView to reflect changes
+                btnViewExams_Click_1(sender, e);
+
+                MessageBox.Show("Ranking complete and saved to database.");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"An error occurred: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            /*var selectedRows = dataGridView1.SelectedRows
+                                            .Cast<DataGridViewRow>()
+                                            .Where(r => r.Cells["TotalScore"].Value != null)
+                                            .ToList();
+
+            if (selectedRows.Count == 0)
+            {
+                MessageBox.Show("Please select one or more rows to rank.");
+                return;
+            }
+
+            var sorted = selectedRows
+                            .OrderByDescending(r => Convert.ToInt32(r.Cells["TotalScore"].Value))
+                            .ToList();
+
+            int position = 1;
+            int rank = 1;
+            int prevScore = -1;
+
+            foreach (var row in sorted)
+            {
+                int score = Convert.ToInt32(row.Cells["TotalScore"].Value);
+
+                if (score != prevScore)
+                    rank = position;
+
+                row.Cells["Position"].Value = GetOrdinal(rank);
+
+                prevScore = score;
+                position++;
+            }
+
+            MessageBox.Show("Ranking complete.");*/
+
+        }
+
+        private void txtClassScore_TextChanged_1(object sender, EventArgs e)
+        {
+            CalculateTotalAndGrade();
+        }
+
+        private void txtExam_TextChanged_1(object sender, EventArgs e)
+        {
+            CalculateTotalAndGrade();
+        }
+
+        private void btnRankClass_Click(object sender, EventArgs e)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(ClassCombo.Text))
+                {
+                    MessageBox.Show("Please select a class to rank.", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+
+                string selectedClass = ClassCombo.Text.Trim();
+                string connectionString = @"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True";
+
+                string query = "SELECT StudentID, StudentName, SUM(TotalScore) as TotalClassScore " +
+                               "FROM StudentScores WHERE Class = @Class GROUP BY StudentID, StudentName ORDER BY TotalClassScore DESC";
+                using (SqlConnection con = new SqlConnection(connectionString))
+                {
+                    con.Open();
+                    using (SqlCommand cmd = new SqlCommand(query, con))
+                    {
+                        cmd.Parameters.AddWithValue("@Class", selectedClass);
+                        SqlDataAdapter da = new SqlDataAdapter(cmd);
+                        DataTable dt = new DataTable();
+                        da.Fill(dt);
+
+                        int position = 1;
+                        int rank = 1;
+                        double prevScore = -1;
+
+                        foreach (DataRow row in dt.Rows)
+                        {
+                            double score = Convert.ToDouble(row["TotalClassScore"]);
+                            if (Math.Abs(score - prevScore) > 0.001)
+                                rank = position;
+
+                            string ordinal = GetOrdinal(rank);
+                            string updateQuery = "UPDATE StudentScores SET PositionInClass = @Position WHERE StudentID = @StudentID AND Class = @Class";
+                            using (SqlCommand updateCmd = new SqlCommand(updateQuery, con))
+                            {
+                                updateCmd.Parameters.AddWithValue("@Position", ordinal);
+                                updateCmd.Parameters.AddWithValue("@StudentID", row["StudentID"]);
+                                updateCmd.Parameters.AddWithValue("@Class", selectedClass);
+                                updateCmd.ExecuteNonQuery();
+                            }
+
+                            prevScore = score;
+                            position++;
+                        }
+                    }
+                }
+
+                btnViewExams_Click(sender, e);
+                MessageBox.Show("Class ranking completed and saved to database.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error ranking class: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void btnExportAll_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnTestPdf_Click(object sender, EventArgs e)
+        {
+
+        }
+
+        private void Grade_SelectedIndexChanged(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnPosition_Click(object sender, EventArgs e)
+        {
+            Position po = new Position();
+            po.Show();
+        }
+
+        private void RefreshPositionsForClass(string className)
+        {
+            try
+            {
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open();
+                    
+                    // Clear existing positions for this class in StudentSummary
+                    string clearQuery = "DELETE FROM StudentSummary WHERE Class = @Class";
+                    using (SqlCommand clearCmd = new SqlCommand(clearQuery, con))
+                    {
+                        clearCmd.Parameters.AddWithValue("@Class", className);
+                        clearCmd.ExecuteNonQuery();
+                    }
+                    
+                    // Insert new summary data for the class
+                    string insertQuery = @"
+                        INSERT INTO StudentSummary (StudentName, Class, Total)
+                        SELECT StudentName, Class, SUM(TotalScore) as Total
+                        FROM StudentScores 
+                        WHERE Class = @Class 
+                        GROUP BY StudentName, Class";
+                    using (SqlCommand insertCmd = new SqlCommand(insertQuery, con))
+                    {
+                        insertCmd.Parameters.AddWithValue("@Class", className);
+                        insertCmd.ExecuteNonQuery();
+                    }
+                    
+                    // Calculate positions for the class
+                    string selectQuery = "SELECT SummaryID, Total FROM StudentSummary WHERE Class = @Class ORDER BY Total DESC";
+                    DataTable summaryTable = new DataTable();
+                    using (SqlCommand selectCmd = new SqlCommand(selectQuery, con))
+                    {
+                        selectCmd.Parameters.AddWithValue("@Class", className);
+                        SqlDataAdapter da = new SqlDataAdapter(selectCmd);
+                        da.Fill(summaryTable);
+                    }
+                    
+                    int position = 1;
+                    int rank = 1;
+                    double prevScore = -1;
+                    
+                    foreach (DataRow row in summaryTable.Rows)
+                    {
+                        double score = Convert.ToDouble(row["Total"]);
+                        int summaryId = Convert.ToInt32(row["SummaryID"]);
+                        
+                        if (Math.Abs(score - prevScore) > 0.001)
+                            rank = position;
+                        
+                        string updateQuery = "UPDATE StudentSummary SET Position = @Position WHERE SummaryID = @SummaryID";
+                        using (SqlCommand updateCmd = new SqlCommand(updateQuery, con))
+                        {
+                            updateCmd.Parameters.AddWithValue("@Position", GetOrdinal(rank));
+                            updateCmd.Parameters.AddWithValue("@SummaryID", summaryId);
+                            updateCmd.ExecuteNonQuery();
+                        }
+                        
+                        prevScore = score;
+                        position++;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error refreshing positions: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        
+        private string GetStudentClass(string studentName)
+        {
+            try
+            {
+                using (SqlConnection con = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+                {
+                    con.Open();
+                    string query = "SELECT TOP 1 Class FROM StudentScores WHERE StudentName = @StudentName";
+                    using (SqlCommand cmd = new SqlCommand(query, con))
+                    {
+                        cmd.Parameters.AddWithValue("@StudentName", studentName);
+                        object result = cmd.ExecuteScalar();
+                        return result?.ToString() ?? "";
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Error getting student class: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            return "";
+        }
+        private void PrintStudentReportContent(PrintPageEventArgs e, string studentName, string className)
+        {
+            // This method draws a complete report card for a single student on the current page.
+            // It should be called once per student, and each student's report will be on a separate page.
+            // The method uses the yPos variable to track vertical positioning and ensures content fits within page boundaries.
+
+            // Fetch student data
+            string Class = string.Empty;
+            string Position = string.Empty;
+            int studentId = 0;
+
+            // First try to get position from StudentSummary table (updated positions)
+            using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+            {
+                string positionQuery = "SELECT Position FROM StudentSummary WHERE StudentName = @StudentName AND Class = @Class";
+                SqlCommand positionCommand = new SqlCommand(positionQuery, connection);
+                positionCommand.Parameters.AddWithValue("@StudentName", studentName);
+                positionCommand.Parameters.AddWithValue("@Class", className ?? "");
+                connection.Open();
+
+                object positionResult = positionCommand.ExecuteScalar();
+                if (positionResult != null)
+                {
+                    Position = positionResult.ToString();
+                }
+                else
+                {
+                    // Fallback to StudentScores table if not found in StudentSummary
+                    string fallbackQuery = "SELECT TOP 1 StudentID, Class, Position FROM StudentScores WHERE StudentName = @StudentName ORDER BY StudentID DESC";
+                    SqlCommand fallbackCommand = new SqlCommand(fallbackQuery, connection);
+                    fallbackCommand.Parameters.AddWithValue("@StudentName", studentName);
+                    SqlDataReader reader = fallbackCommand.ExecuteReader();
+                    if (reader.Read())
+                    {
+                        studentId = Convert.ToInt32(reader["StudentID"]);
+                        Class = reader["Class"].ToString();
+                        Position = reader["Position"].ToString();
+                    }
+                }
+            }
+
+            // Fetch updated student scores
+            DataTable studentScores = new DataTable();
+            using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+            {
+                string query = "SELECT Subject,ClassScore, ExamScore, TotalScore, Position, Grades, Remarks, Class FROM StudentScores WHERE StudentName = @StudentName";
+                SqlCommand command = new SqlCommand(query, connection);
+                command.Parameters.AddWithValue("@StudentName", studentName);
+                SqlDataAdapter adapter = new SqlDataAdapter(command);
+                adapter.Fill(studentScores);
+            }
+
+            // Printing logic from your original code starts here
+            Graphics graphics = e.Graphics;
+            string imagePath = Path.Combine(Application.StartupPath, "crest-lib.png");
+
+            // Reset drawing coordinates to start from the top of the page
+            float yPos = 20; // Start from top of page
+
+            try
+            {
+                graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Image logo = Image.FromFile(imagePath);
+                int logoWidth = 100, logoHeight = 100;
+                int logoX = (e.PageBounds.Width - logoWidth) / 2;
+                int logoY = (int)yPos;
+                graphics.DrawImage(logo, new Rectangle(logoX, logoY, logoWidth, logoHeight));
+                yPos += logoHeight + 20; // Move down after logo
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Error loading logo: " + ex.Message);
+            }
+
+            //font for the title header (LIBERTY........)
+            Font titleFont = new Font("Times New Roman", 17, FontStyle.Bold);
+            //font for the labels after the title, Address, location, telephone, email, and the table header texts.
+            Font headerFont = new Font("Times New Roman", 11, FontStyle.Regular);
+            //font for subheader Student's report........
+            Font subHeaderFont = new Font("Times New Roman", 11, FontStyle.Bold);
+            //font for the text below the table Attendance....................
+            Font contentFont = new Font("Times New Roman", 11, FontStyle.Regular);
+            Brush blackBrush = Brushes.Black;
+            Brush greenBrush = new SolidBrush(Color.Black);
+
+            // Title Header
+            string title = "LIBERTY EDUCATIONAL COMPLEX ";
+            SizeF titleSize = graphics.MeasureString(title, titleFont);
+            graphics.DrawString(title, titleFont, blackBrush, (e.PageBounds.Width - titleSize.Width) / 2, yPos);
+            yPos += titleSize.Height + 10;
+            
+            // Address and Contact Information
+            string address = "Address: BOX 397 TECHIMAN";
+            string location = "Location: NEW OYINASE";
+            string telephone = "Telephone: 0247652796, 0546552529";
+            string email = "Email: Liberty24@gmail.com";
+            string noonroll = "No. On Roll:";
+            string term = "Term:";
+            string nextterm = "Next Term Begins: ";
+            string promoted = "Promoted to:";
+            
+            graphics.DrawString(address, headerFont, blackBrush, 20, yPos);
+            yPos += 20;
+            graphics.DrawString(location, headerFont, blackBrush, 20, yPos);
+            yPos += 20;
+            graphics.DrawString(telephone, headerFont, blackBrush, e.PageBounds.Width - 260, yPos - 40);
+            graphics.DrawString(email, headerFont, blackBrush, e.PageBounds.Width - 280, yPos - 20);
+            yPos += 20;
+            graphics.DrawString(term, headerFont, blackBrush, e.PageBounds.Width - 252, yPos + 40);
+            graphics.DrawString(nextterm, headerFont, blackBrush, e.PageBounds.Width - 252, yPos + 80);
+            graphics.DrawString(promoted, headerFont, blackBrush, e.PageBounds.Width - 252, yPos + 120);
+            graphics.DrawString(noonroll, headerFont, blackBrush, 20, yPos + 120);
+            
+            string reportHeader = "Student's Terminal Report";
+            SizeF reportHeaderSize = graphics.MeasureString(reportHeader, subHeaderFont);
+            graphics.DrawString(reportHeader, subHeaderFont, greenBrush, (e.PageBounds.Width - reportHeaderSize.Width) / 2, yPos + 40);
+            yPos += 60;
+            
+            graphics.DrawString($"Student ID: {studentId}", headerFont, blackBrush, 20, yPos);
+            yPos += 20;
+            graphics.DrawString($"Name: {studentName}", headerFont, blackBrush, 20, yPos);
+            yPos += 20;
+            graphics.DrawString($"Class: {Class}", headerFont, blackBrush, 20, yPos);
+            graphics.DrawString($"Position In Class: {Position}", headerFont, blackBrush, e.PageBounds.Width - 252, yPos - 40);
+            yPos += 40;
+            
+            string[] displayHeaders = { "Subject", "ClassScore(50%)", "ExamScore(50%)", "TotalScore(100%)", "Position", "Grades", "Remarks" };
+            string[] dataKeys = { "Subject", "ClassScore", "ExamScore", "TotalScore", "Position", "Grades", "Remarks" };
+            float xPos = 40;
+            float[] columnWidths = { 129, 118, 118, 120, 80, 70, 100 };
+            for (int i = 0; i < displayHeaders.Length; i++)
+            {
+                graphics.FillRectangle(Brushes.LightGray, xPos, yPos, columnWidths[i], 30);
+                graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                graphics.DrawString(displayHeaders[i], headerFont, blackBrush, xPos + 5, yPos + 5);
+                xPos += columnWidths[i];
+            }
+
+            yPos += 30;
+            int totalScoreSum = 0;
+
+            foreach (DataRow row in studentScores.Rows)
+            {
+                if (row[0].ToString().Trim().ToUpper() == "TOTAL")
+                    continue;
+                xPos = 40;
+                for (int i = 0; i < displayHeaders.Length; i++)
+                {
+                    string cellValue = row[i].ToString();
+                    if (i == 3 && int.TryParse(cellValue, out int score))
+                    {
+                        totalScoreSum += score;
+                    }
+
+                    graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                    graphics.DrawString(cellValue, contentFont, blackBrush, xPos + 5, yPos + 5);
+                    xPos += columnWidths[i];
+                }
+                yPos += 30;
+            }
+
+            // Draw TOTAL row
+            xPos = 40;
+            for (int i = 0; i < dataKeys.Length; i++)
+            {
+                string cellValue = "";
+                if (dataKeys[i] == "Subject")
+                    cellValue = "TOTAL";
+                else if (dataKeys[i] == "TotalScore")
+                    cellValue = totalScoreSum.ToString();
+                graphics.DrawRectangle(Pens.Black, xPos, yPos, columnWidths[i], 30);
+                graphics.DrawString(cellValue, contentFont, blackBrush, xPos + 5, yPos + 5);
+                xPos += columnWidths[i];
+            }
+
+            yPos += 30;
+            // Additional Information
+            string additionalInfo = "                                                                  \n" +
+                                         "                                                                  \n" +
+                                         "                                                                  \n" +
+                                        "Attendance: __________________________ Out of___________________________82_______________________________  \n" +
+
+                                        "                                                                  \n" +
+                                        "Conduct: _______________________________________                Attitude: _______________________________________\n" +
+                                        "\n" +
+                                        "Headmaster’s Remarks: _______________________________________________                                                                  \n" +
+                                        "\n" +
+
+                                        "                                                                  \n" +
+                                        "                                                  " + "                                                                                          Signature: ________________________";
+            graphics.DrawString(additionalInfo, contentFont, blackBrush, 20, yPos + 50);
+        }
+        private void PrintStudentReport1(string studentName, string className)
+        {
+            // The previous implementation is refactored.
+            // You should now use PrintClassReports to handle printing.
+            // If you still need to print a single report, you can use the code below.
+            // This method is now only for single-student prints.
+            studentsToPrint.Clear();
+            studentsToPrint.Add(studentName);
+            currentPrintingClass = className;
+            currentStudentIndex = 0;
+
+            printDocument.PrintPage -= printDocument1_PrintPage_1;
+            printDocument.PrintPage += new PrintPageEventHandler(printDocument_PrintPage_Multi);
+
+            PrintPreviewDialog previewDialog = new PrintPreviewDialog { Document = printDocument };
+            previewDialog.ShowDialog();
+        }
+        private void printDocument_PrintPage_Multi(object sender, PrintPageEventArgs e)
+        {
+            // This method handles printing multiple report cards, one per page.
+            // It iterates through the studentsToPrint list and calls PrintStudentReportContent for each student.
+            // Each student's report card is drawn on a separate page.
+            
+            // Check if there are more students to print
+            if (currentStudentIndex < studentsToPrint.Count)
+            {
+                string studentName = studentsToPrint[currentStudentIndex];
+
+                // Clear the page first to ensure clean printing
+                e.Graphics.Clear(Color.White);
+
+                // This is where we call the logic that draws the report card for a single student
+                PrintStudentReportContent(e, studentName, currentPrintingClass);
+
+                // Move to the next student
+                currentStudentIndex++;
+
+                // Tell the PrintDocument that there are more pages to print
+                e.HasMorePages = currentStudentIndex < studentsToPrint.Count;
+            }
+            else
+            {
+                // No more students, reset for the next print job
+                currentStudentIndex = 0;
+                e.HasMorePages = false;
+            }
+        }
+
+        private void PrintClassReports(string className)
+
+        {
+            studentsToPrint = GetStudentsByClass(className);
+            currentPrintingClass = className;
+            currentStudentIndex = 0;
+
+            if (studentsToPrint.Count == 0)
+            {
+                MessageBox.Show($"No students found for the class: {className}", "No Data", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            // Set up the PrintDocument's PrintPage event handler
+            // We will use a new handler to manage multiple pages
+            printDocument.PrintPage -= printDocument1_PrintPage_1; // Unsubscribe the single-report handler
+            printDocument.PrintPage += new PrintPageEventHandler(printDocument_PrintPage_Multi);
+
+            PrintPreviewDialog printPreviewDialog = new PrintPreviewDialog();
+            printPreviewDialog.Document = printDocument;
+            printPreviewDialog.ShowDialog();
+            
+            MessageBox.Show($"Generated {studentsToPrint.Count} report cards for {className}.", "Bulk Print Complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            /*  List<(int StudentId, string StudentName)> students = new List<(int, string)>();
+              DataTable studentScores = new DataTable();
+              Dictionary<string, string> studentPositions = new Dictionary<string, string>();
+
+              using (SqlConnection connection = new SqlConnection(@"Data Source=(LocalDB)\MSSQLLocalDB;AttachDbFilename=C:\Users\bizlo\source\repos\Report\Report\qqq.mdf;Integrated Security=True"))
+              {
+                  try
+                  {
+                      connection.Open();
+
+                      // Get all students in the class
+                      string query = "SELECT DISTINCT StudentID, StudentName FROM StudentScores WHERE Class = @Class";
+                      using (SqlCommand command = new SqlCommand(query, connection))
+                      {
+                          command.Parameters.AddWithValue("@Class", className);
+                          using (SqlDataReader reader = command.ExecuteReader())
+                          {
+                              while (reader.Read())
+                              {
+                                  students.Add((Convert.ToInt32(reader["StudentID"]), reader["StudentName"].ToString()));
+                              }
+                          }
+                      }
+
+                      // Get position data from StudentSummary
+                      string positionQuery = "SELECT StudentName, Position FROM StudentSummary WHERE Class = @Class";
+                      using (SqlCommand command = new SqlCommand(positionQuery, connection))
+                      {
+                          command.Parameters.AddWithValue("@Class", className);
+                          using (SqlDataReader reader = command.ExecuteReader())
+                          {
+                              while (reader.Read())
+                              {
+                                  string studentName = reader["StudentName"].ToString();
+                                  string position = reader["Position"].ToString();
+                                  studentPositions[studentName] = position;
+                              }
+                          }
+                      }
+
+                      // Get all scores for the class
+                      string scoreQuery = "SELECT Subject, ClassScore, ExamScore, TotalScore, Position, Grades, Remarks, Class, StudentID, StudentName FROM StudentScores WHERE Class = @Class";
+                      using (SqlCommand command = new SqlCommand(scoreQuery, connection))
+                      {
+                          command.Parameters.AddWithValue("@Class", className);
+                          using (SqlDataAdapter adapter = new SqlDataAdapter(command))
+                          {
+                              adapter.Fill(studentScores);
+                          }
+                      }
+                  }
+                  catch (Exception ex)
+                  {
+                      MessageBox.Show($"Error fetching data: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                      return;
+                  }
+              }
+
+              if (students.Count == 0)
+              {
+                  MessageBox.Show($"No students found in class {className}.", "Warning", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                  return;
+              }
+
+              PrintDocument printDocument = new PrintDocument();
+              int currentStudentIndex = 0;
+
+              printDocument.PrintPage += (sender, e) =>
+              {
+                  try
+                  {
+                      Graphics graphics = e.Graphics;
+                      graphics.SmoothingMode = SmoothingMode.HighQuality;
+
+                      if (currentStudentIndex >= students.Count)
+                      {
+                          e.HasMorePages = false;
+                          return;
+                      }
+
+                      Font titleFont = new Font("Times New Roman", 18, FontStyle.Bold);
+                      Font headerFont = new Font("Times New Roman", 12, FontStyle.Regular);
+                      Font subHeaderFont = new Font("Times New Roman", 12, FontStyle.Bold);
+                      Font contentFont = new Font("Times New Roman", 11, FontStyle.Regular);
+                      Brush blackBrush = Brushes.Black;
+                      Brush greenBrush = Brushes.Black;
+
+                      var student = students[currentStudentIndex];
+                      var scores = studentScores.AsEnumerable()
+                          .Where(r => r.Field<int>("StudentID") == student.StudentId)
+                          .ToList();
+
+                      float yPos = 250;
+
+                      // Draw logo
+                      try
+                      {
+                          string imagePath = Path.Combine(Application.StartupPath, "crest-lib.png");
+                          Image logo = Image.FromFile(imagePath);
+                          int logoWidth = 100, logoHeight = 100;
+                          int logoX = (e.PageBounds.Width - logoWidth) / 2;
+                          int logoY = 50;
+                          graphics.DrawImage(logo, new Rectangle(logoX, logoY, logoWidth, logoHeight));
+                      }
+                      catch (Exception )
+                      {
+                          // Logo not found, continue without it
+                      }
+
+                      // Draw header
+                      string title = "LIBERTY EDUCATIONAL COMPLEX";
+                      SizeF titleSize = graphics.MeasureString(title, titleFont);
+                      graphics.DrawString(title, titleFont, blackBrush, (e.PageBounds.Width - titleSize.Width) / 2, 20);
+
+                      // Draw address and contact info
+                      graphics.DrawString("Address: BOX 397 TECHIMAN", headerFont, blackBrush, 20, 60);
+                      graphics.DrawString("Location: NEW OYINASE", headerFont, blackBrush, 20, 80);
+                      graphics.DrawString("Telephone: 0247652796, 0546552529", headerFont, blackBrush, e.PageBounds.Width - 260, 60);
+                      graphics.DrawString("Email: Liberty24@gmail.com", headerFont, blackBrush, e.PageBounds.Width - 280, 80);
+
+                      // Draw report header
+                      string reportHeader = "Student's Terminal Report";
+                      SizeF reportHeaderSize = graphics.MeasureString(reportHeader, subHeaderFont);
+                      graphics.DrawString(reportHeader, subHeaderFont, greenBrush, (e.PageBounds.Width - reportHeaderSize.Width) / 2, 165);
+
+                      // Draw student info
+                      graphics.DrawString($"Student ID: {student.StudentId}", headerFont, blackBrush, 20, yPos);
+                      yPos += 20;
+                      graphics.DrawString($"Name: {student.StudentName}", headerFont, blackBrush, 20, yPos);
+                      yPos += 20;
+                      graphics.DrawString($"Class: {className}", headerFont, blackBrush, 20, yPos);
+                      yPos += 20;
+
+                      // Get position from StudentSummary or fallback to StudentScores
+                      string studentPosition = studentPositions.ContainsKey(student.StudentName) 
+                          ? studentPositions[student.StudentName] 
+                          : scores.FirstOrDefault()?["Position"]?.ToString() ?? "N/A";
+                      graphics.DrawString($"Position In Class: {studentPosition}", headerFont, blackBrush, e.PageBounds.Width - 252, yPos - 60);
+
+                      // Draw table headers
+                      string[] headers = { "Subject", "ClassScore(50%)", "ExamScore(50%)", "TotalScore(100%)", "Position", "Grades", "Remarks" };
+                      float[] colWidths = { 129, 118, 118, 120, 80, 70, 100 };
+                      float xPos = 40;
+                      yPos += 40;
+
+                      for (int i = 0; i < headers.Length; i++)
+                      {
+                          graphics.FillRectangle(Brushes.LightGray, xPos, yPos, colWidths[i], 30);
+                          graphics.DrawRectangle(Pens.Black, xPos, yPos, colWidths[i], 30);
+                          graphics.DrawString(headers[i], headerFont, blackBrush, xPos + 5, yPos + 5);
+                          xPos += colWidths[i];
+                      }
+
+                      yPos += 30;
+                      float totalScoreSum = 0;
+
+                      foreach (var row in scores)
+                      {
+                          if (row["Subject"].ToString().Trim().ToUpper() == "TOTAL") continue;
+
+                          xPos = 40;
+                          for (int j = 0; j < headers.Length; j++)
+                          {
+                              string value = row[j]?.ToString() ?? "N/A";
+                              if (j == 3 && float.TryParse(value, out float score))
+                                  totalScoreSum += score;
+
+                              graphics.DrawRectangle(Pens.Black, xPos, yPos, colWidths[j], 30);
+                              graphics.DrawString(value, contentFont, blackBrush, xPos + 5, yPos + 5);
+                              xPos += colWidths[j];
+                          }
+                          yPos += 30;
+                      }
+
+                      // Draw TOTAL row
+                      xPos = 40;
+                      for (int i = 0; i < headers.Length; i++)
+                      {
+                          string value = (i == 0) ? "TOTAL" : (i == 3 ? totalScoreSum.ToString() : "");
+                          graphics.DrawRectangle(Pens.Black, xPos, yPos, colWidths[i], 30);
+                          graphics.DrawString(value, contentFont, blackBrush, xPos + 5, yPos + 5);
+                          xPos += colWidths[i];
+                      }
+
+                      yPos += 50;
+
+                      // Draw additional info
+                      string additional = "                                                                  \n" +
+                                           "                                                                  \n" +
+                                           "                                                                  \n" +
+                                          "Attendance: __________________________ Out of___________________________82_______________________________  \n" +
+
+                                          "                                                                  \n" +
+                                          "Conduct: _______________________________________                Attitude: _______________________________________\n" +
+                                          "\n" +
+                                          "Headmaster’s Remarks: _______________________________________________                                                                  \n" +
+                                          "\n" +
+
+                                          "                                                                  \n" +
+                                          "                                                  " + "                                                                                          Signature: ________________________";
+
+                      graphics.DrawString(additional, contentFont, blackBrush, 20, yPos);
+
+                      // Move to next student
+                      currentStudentIndex++;
+                      e.HasMorePages = currentStudentIndex < students.Count;
+                  }
+                  catch (Exception ex)
+                  {
+                      MessageBox.Show($"Print Error: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                      e.HasMorePages = false;
+                  }
+              };
+
+              PrintPreviewDialog previewDialog = new PrintPreviewDialog { Document = printDocument };
+              previewDialog.ShowDialog();
+
+              MessageBox.Show($"Generated {students.Count} report cards for class {className}.", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);*/
+
+
+
+        }
+
+
+
+        private void btnPrintClassReports_Click(object sender, EventArgs e)
+        {
+            // Make sure a class is selected
+            if (ClassCombo.SelectedItem == null)
+            {
+                MessageBox.Show("Please select a class to print reports.", "Selection Required", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            string selectedClass = ClassCombo.SelectedItem.ToString();
+            
+            // Refresh positions for the selected class before printing
+            RefreshPositionsForClass(selectedClass);
+            PrintClassReports(selectedClass);
+        }
+        //StudentScores values(StudentID, StudentName, Class, Subject, ClassScore, ExamScore, TotalScore, Position, Grades, Remarks)
+
+
+
+    }
+}
